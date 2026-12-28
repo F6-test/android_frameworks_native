@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <future>
 #include <mutex>
@@ -31,6 +32,7 @@
 #include <ftl/small_vector.h>
 #include <scheduler/Time.h>
 #include <scheduler/interface/ICompositor.h>
+#include <android/binder_auto_utils.h>
 #include <ui/DisplayId.h>
 #include <ui/FenceTime.h>
 #include <ui/RingBuffer.h>
@@ -123,6 +125,8 @@ public:
     virtual void setDisplays(std::span<const DisplayId> displayIds) = 0;
     // Sets the target duration for the entire pipeline including the gpu
     virtual void setTotalFrameTargetWorkDuration(Duration targetDuration) = 0;
+    // Tells the power HAL the current refresh rate so it can switch ADPF profile
+    virtual void notifyRefreshRate(int32_t refreshRate) = 0;
     // Get the session manager, if it exists
     virtual std::shared_ptr<SessionManager> getSessionManager() REQUIRES(kMainThreadContext) = 0;
     // Pass frame timing information from SF to the PowerAdvisor for Timeline tracking
@@ -199,6 +203,7 @@ public:
     void setCompositeEnd(TimePoint compositeEndTime) override;
     void setDisplays(std::span<const DisplayId> displayIds) override;
     void setTotalFrameTargetWorkDuration(Duration targetDuration) override;
+    void notifyRefreshRate(int32_t refreshRate) override;
     std::shared_ptr<SessionManager> getSessionManager() override REQUIRES(kMainThreadContext);
     void passFrameTimingInfo(const scheduler::FrameTargets& targets,
                              const std::unique_ptr<scheduler::FrameTimeline>& frameTimeline)
@@ -316,6 +321,20 @@ private:
 
     // Ensure powerhal connection is initialized
     power::PowerHalController& getPowerHal();
+
+    void refreshRateHintLoop();
+    bool applyRefreshRateHint(int32_t refreshRate);
+    bool setPowerExtMode(const std::string& mode, bool enabled);
+
+    std::mutex mRefreshRateMutex;
+    std::condition_variable mRefreshRateCv;
+    std::thread mRefreshRateThread;
+    std::optional<int32_t> mPendingRefreshRate;
+    int32_t mLastNotifiedRefreshRate = 0;
+    bool mRefreshRateStopped = false;
+
+    // Only used on mRefreshRateThread
+    ndk::SpAIBinder mPowerExtBinder;
 
     // These variables are set before mBootFinished and never mutated after, so it's safe to access
     // from threaded methods.
